@@ -12,7 +12,6 @@ import com.leavemanagement.exception.ResourceNotFoundException;
 import com.leavemanagement.repository.EmployeeRepository;
 import com.leavemanagement.repository.UserAccountRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,9 +26,8 @@ public class UserAccountService {
     private final UserAccountRepository userAccountRepository;
     private final EmployeeRepository employeeRepository;
 
-    // BCrypt = one-way hash. The plain password is never stored.
-    // (In Step 10, when Spring Security is added, this becomes a shared bean.)
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    // BCrypt = one-way hash (bean defined in SecurityConfig). The plain password is never stored.
+    private final PasswordEncoder passwordEncoder;
 
     @Transactional
     public UserAccountResponse createAccount(UserAccountRequest request) {

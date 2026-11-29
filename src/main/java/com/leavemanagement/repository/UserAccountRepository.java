@@ -14,4 +14,6 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, Long> 
     Optional<UserAccount> findByEmployeeEmpId(Long empId);
 
     Optional<UserAccount> findByUsername(String username);
+
+    Optional<UserAccount> findByUsernameIgnoreCase(String username);
 }

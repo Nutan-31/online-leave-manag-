@@ -8,6 +8,7 @@ import com.leavemanagement.exception.ConflictException;
 import com.leavemanagement.exception.NotAuthorizedException;
 import com.leavemanagement.exception.ResourceNotFoundException;
 import com.leavemanagement.repository.*;
+import com.leavemanagement.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,7 @@ public class LeaveRequestService {
     private final UserAccountRepository userAccountRepository;
     private final LeaveTransactionService leaveTransactionService;
     private final WorkingDayService workingDayService;
+    private final AccessService accessService;
 
     // =====================================================================
     //  APPLY
@@ -46,7 +48,12 @@ public class LeaveRequestService {
 
     /** Employee (or manager) applies for leave. Status starts as PENDING. No balance is deducted yet. */
     @Transactional
-    public LeaveRequestResponse applyForLeave(LeaveRequestCreateRequest request) {
+    public LeaveRequestResponse applyForLeave(LeaveRequestCreateRequest request, CurrentUser user) {
+        // You can only apply for yourself
+        if (!request.employeeId().equals(user.requireEmployeeId())) {
+            throw new NotAuthorizedException("You can only apply for leave for yourself (your employee id is " + user.empId() + ")");
+        }
+
         Employee employee = findEmployee(request.employeeId());
         LeaveType leaveType = leaveTypeRepository.findById(request.leaveTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Leave type not found with id " + request.leaveTypeId()));
@@ -107,10 +114,10 @@ public class LeaveRequestService {
      *   paid leave: balance is deducted (re-checked now) + a DEBIT transaction is written
      */
     @Transactional
-    public LeaveRequestResponse approve(Long requestId, Long approverId) {
+    public LeaveRequestResponse approve(Long requestId, CurrentUser user) {
         LeaveRequest leaveRequest = findRequest(requestId);
         requireStatus(leaveRequest, LeaveStatus.PENDING, "Only PENDING requests can be approved");
-        Employee approver = findEmployee(approverId);
+        Employee approver = findEmployee(user.requireEmployeeId());
         checkCanDecide(leaveRequest, approver);
 
         if (leaveRequest.getLeaveType().getIsPaid()) {
@@ -132,10 +139,10 @@ public class LeaveRequestService {
 
     /** Reject leave. No balance change. approvedBy/approvedAt store who/when decided. */
     @Transactional
-    public LeaveRequestResponse reject(Long requestId, Long approverId) {
+    public LeaveRequestResponse reject(Long requestId, CurrentUser user) {
         LeaveRequest leaveRequest = findRequest(requestId);
         requireStatus(leaveRequest, LeaveStatus.PENDING, "Only PENDING requests can be rejected");
-        Employee approver = findEmployee(approverId);
+        Employee approver = findEmployee(user.requireEmployeeId());
         checkCanDecide(leaveRequest, approver);
 
         leaveRequest.setStatus(LeaveStatus.REJECTED);
@@ -150,8 +157,9 @@ public class LeaveRequestService {
 
     /** A PENDING request can simply be cancelled by the employee. No balance was deducted, so nothing to restore. */
     @Transactional
-    public LeaveRequestResponse cancelPending(Long requestId) {
+    public LeaveRequestResponse cancelPending(Long requestId, CurrentUser user) {
         LeaveRequest leaveRequest = findRequest(requestId);
+        requireOwner(leaveRequest, user);
         requireStatus(leaveRequest, LeaveStatus.PENDING, "Only PENDING requests can be cancelled directly. "
                 + "For an APPROVED request use request-cancellation.");
 
@@ -162,8 +170,9 @@ public class LeaveRequestService {
 
     /** An APPROVED request cannot just disappear: the employee asks, the manager must approve. */
     @Transactional
-    public LeaveRequestResponse requestCancellation(Long requestId) {
+    public LeaveRequestResponse requestCancellation(Long requestId, CurrentUser user) {
         LeaveRequest leaveRequest = findRequest(requestId);
+        requireOwner(leaveRequest, user);
         requireStatus(leaveRequest, LeaveStatus.APPROVED, "Only APPROVED requests can be sent for cancellation approval");
 
         leaveRequest.setStatus(LeaveStatus.CANCELLATION_PENDING);
@@ -177,10 +186,10 @@ public class LeaveRequestService {
      *   paid leave: balance is restored + a RESTORATION transaction is written
      */
     @Transactional
-    public LeaveRequestResponse approveCancellation(Long requestId, Long approverId) {
+    public LeaveRequestResponse approveCancellation(Long requestId, CurrentUser user) {
         LeaveRequest leaveRequest = findRequest(requestId);
         requireStatus(leaveRequest, LeaveStatus.CANCELLATION_PENDING, "Only CANCELLATION_PENDING requests can be approved for cancellation");
-        Employee approver = findEmployee(approverId);
+        Employee approver = findEmployee(user.requireEmployeeId());
         checkCanDecide(leaveRequest, approver);
 
         if (leaveRequest.getLeaveType().getIsPaid()) {
@@ -200,10 +209,10 @@ public class LeaveRequestService {
 
     /** Manager refuses the cancellation: the leave stays APPROVED (and stays deducted). */
     @Transactional
-    public LeaveRequestResponse rejectCancellation(Long requestId, Long approverId) {
+    public LeaveRequestResponse rejectCancellation(Long requestId, CurrentUser user) {
         LeaveRequest leaveRequest = findRequest(requestId);
         requireStatus(leaveRequest, LeaveStatus.CANCELLATION_PENDING, "Only CANCELLATION_PENDING requests can be rejected for cancellation");
-        Employee approver = findEmployee(approverId);
+        Employee approver = findEmployee(user.requireEmployeeId());
         checkCanDecide(leaveRequest, approver);
 
         leaveRequest.setStatus(LeaveStatus.APPROVED);
@@ -219,18 +228,26 @@ public class LeaveRequestService {
         return leaveRequestRepository.findAllByOrderByAppliedAtDesc().stream().map(LeaveRequestResponse::from).toList();
     }
 
-    public LeaveRequestResponse getById(Long requestId) {
-        return LeaveRequestResponse.from(findRequest(requestId));
+    /** Visible to: an admin, the applicant, or the applicant's reporting manager. */
+    public LeaveRequestResponse getById(Long requestId, CurrentUser user) {
+        LeaveRequest leaveRequest = findRequest(requestId);
+        accessService.requireCanView(user, leaveRequest.getEmployee().getEmpId());
+        return LeaveRequestResponse.from(leaveRequest);
     }
 
-    public List<LeaveRequestResponse> getByEmployee(Long employeeId) {
+    public List<LeaveRequestResponse> getByEmployee(Long employeeId, CurrentUser user) {
+        accessService.requireCanView(user, employeeId);
         findEmployee(employeeId); // 404 if the employee does not exist
         return leaveRequestRepository.findByEmployeeEmpIdOrderByAppliedAtDesc(employeeId)
                 .stream().map(LeaveRequestResponse::from).toList();
     }
 
     /** The manager's inbox: PENDING requests and CANCELLATION_PENDING requests of the people who report to them. */
-    public List<LeaveRequestResponse> getAwaitingDecision(Long managerId) {
+    public List<LeaveRequestResponse> getAwaitingDecision(Long managerId, CurrentUser user) {
+        // your own inbox only (admins may look at anybody's)
+        if (!user.isAdmin() && !managerId.equals(user.empId())) {
+            throw new NotAuthorizedException("You can only open your own inbox");
+        }
         findEmployee(managerId);
         return leaveRequestRepository.findByEmployeeManagerEmpIdAndStatusInOrderByAppliedAtAsc(managerId, NEEDS_DECISION_STATUSES)
                 .stream().map(LeaveRequestResponse::from).toList();
@@ -271,7 +288,7 @@ public class LeaveRequestService {
 
     /**
      * Who may approve/reject?
-     *  - never the applicant themselves
+     *  - the approver is the logged-in user (taken from the token), never the applicant themselves
      *  - the approver's own account must not be INACTIVE
      *  - if the applicant has a REPORTING manager -> only that manager (NOT the department manager)
      *  - if the applicant has no reporting manager -> only an employee with an ACTIVE ADMIN account
@@ -302,6 +319,13 @@ public class LeaveRequestService {
             if (!activeAdmin) {
                 throw new NotAuthorizedException("This employee has no reporting manager, so only an admin can decide this request");
             }
+        }
+    }
+
+    // Only the person who applied may cancel their own request
+    private void requireOwner(LeaveRequest leaveRequest, CurrentUser user) {
+        if (!leaveRequest.getEmployee().getEmpId().equals(user.requireEmployeeId())) {
+            throw new NotAuthorizedException("You can only cancel your own leave requests");
         }
     }
 

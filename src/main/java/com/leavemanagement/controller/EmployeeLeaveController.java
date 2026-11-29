@@ -3,7 +3,10 @@ package com.leavemanagement.controller;
 import com.leavemanagement.dto.*;
 import com.leavemanagement.service.EmployeeLeaveService;
 import jakarta.validation.Valid;
+import com.leavemanagement.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,13 +32,13 @@ public class EmployeeLeaveController {
     }
 
     @GetMapping("/{id}")
-    public EmployeeLeaveResponse getById(@PathVariable Long id) {
-        return employeeLeaveService.getById(id);
+    public EmployeeLeaveResponse getById(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return employeeLeaveService.getById(id, CurrentUser.from(jwt));
     }
 
     @GetMapping("/employee/{employeeId}")
-    public List<EmployeeLeaveResponse> getByEmployee(@PathVariable Long employeeId) {
-        return employeeLeaveService.getByEmployee(employeeId);
+    public List<EmployeeLeaveResponse> getByEmployee(@PathVariable Long employeeId, @AuthenticationPrincipal Jwt jwt) {
+        return employeeLeaveService.getByEmployee(employeeId, CurrentUser.from(jwt));
     }
 
     // Change policy rules (does not touch the balance)
@@ -60,7 +63,7 @@ public class EmployeeLeaveController {
 
     // Ledger (read only)
     @GetMapping("/{id}/transactions")
-    public List<LeaveTransactionResponse> getTransactions(@PathVariable Long id) {
-        return employeeLeaveService.getTransactions(id);
+    public List<LeaveTransactionResponse> getTransactions(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return employeeLeaveService.getTransactions(id, CurrentUser.from(jwt));
     }
 }

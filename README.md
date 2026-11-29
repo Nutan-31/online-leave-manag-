@@ -2,14 +2,15 @@
 
 Java 21 · Spring Boot · Maven · Spring Data JPA / Hibernate · PostgreSQL 16 (`leave_db`) · Lombok · Jakarta Validation
 
-Covers Steps 1–9 of the plan (everything except Spring Security / JWT, which is Step 10).
+All steps of the plan are implemented, including Spring Security, login and JWT (Step 10). A basic test frontend is already inside `src/main/resources/static`.
 
 ## Run it
 1. Create the database once: `CREATE DATABASE leave_db;`
 2. Put your PostgreSQL password in `src/main/resources/application.properties`.
 3. `./mvnw spring-boot:run` (or press Run in IntelliJ on `LeaveManagementApplication`).
    Hibernate creates/updates the 7 tables automatically (`ddl-auto=update`).
-4. Test with `POSTMAN_GUIDE.md`.
+4. Open http://localhost:8080/ (test frontend) or use `POSTMAN_GUIDE.md`.
+5. First start only: an ADMIN account is created automatically (`admin` / `Admin@12345`, set in `application.properties`). Log in with it, then create everything else.
 
 Tip: `mvn package` also runs `LeaveManagementApplicationTests`, which needs PostgreSQL running. Use `-DskipTests` if it is not.
 
@@ -40,14 +41,27 @@ Your existing URLs and request bodies are unchanged (`POST /api/employees?depart
 ## Endpoints
 | Area | Endpoints |
 |---|---|
+| Login | `POST /api/auth/login` (public) · `GET /api/auth/me` |
 | Departments | `POST /api/departments` · `GET /api/departments` · `GET /api/departments/{id}` · **`PUT /api/departments/{departmentId}/manager/{employeeId}`** |
 | Employees | `POST /api/employees?departmentId=` · `GET /api/employees` · `GET /api/employees/{id}` · `PUT /api/employees/{employeeId}/manager/{managerId}` · `GET /api/employees/manager/{managerId}` |
 | Accounts | `POST /api/accounts` · `GET /api/accounts` · `GET /api/accounts/{id}` · `PUT /api/accounts/{id}/deactivate` · `PUT /api/accounts/{id}/activate` |
 | Leave types | `POST /api/leave-types` · `GET /api/leave-types` · `GET /api/leave-types/{id}` |
 | Employee leave (policy + balance) | `POST /api/employee-leaves` · `GET /api/employee-leaves` · `GET /api/employee-leaves/{id}` · `GET /api/employee-leaves/employee/{employeeId}` · `PUT /api/employee-leaves/{id}/policy` · `POST /api/employee-leaves/{id}/adjust` · `POST /api/employee-leaves/{id}/renew` · `GET /api/employee-leaves/{id}/transactions` |
-| Leave requests | `POST /api/leave-requests` · `GET /api/leave-requests` · `GET /api/leave-requests/{id}` · `GET /api/leave-requests/employee/{employeeId}` · `GET /api/leave-requests/manager/{managerId}/pending` · `PUT …/{id}/approve?approverId=` · `PUT …/{id}/reject?approverId=` · `PUT …/{id}/cancel` · `PUT …/{id}/request-cancellation` · `PUT …/{id}/approve-cancellation?approverId=` · `PUT …/{id}/reject-cancellation?approverId=` |
+| Leave requests | `POST /api/leave-requests` · `GET /api/leave-requests` · `GET /api/leave-requests/{id}` · `GET /api/leave-requests/employee/{employeeId}` · `GET /api/leave-requests/manager/{managerId}/pending` · `PUT …/{id}/approve` · `PUT …/{id}/reject` · `PUT …/{id}/cancel` · `PUT …/{id}/request-cancellation` · `PUT …/{id}/approve-cancellation` · `PUT …/{id}/reject-cancellation` |
 
-`approverId` is the employee id of the person deciding. It exists only because there is no login yet; in Step 10 it is replaced by the logged-in user.
+
+## Security (Step 10)
+* `POST /api/auth/login` returns a JWT (HS256, valid 60 minutes). Send it on every other call: `Authorization: Bearer <token>`.
+* The approver/applicant is always the **logged-in user** (taken from the token) – there is no `approverId` parameter any more.
+* On every request the account is re-read from the database, so a **deactivated account stops working immediately**, even with an unexpired token. Login of an inactive account is refused too.
+* Change `app.jwt.secret` (min. 32 characters) and the bootstrap admin password in `application.properties`.
+
+| Who | Allowed |
+|---|---|
+| Not logged in | login only (and the static test page) |
+| EMPLOYEE | read departments / leave types / an employee by id; apply for **own** leave; cancel **own** requests; see **own** requests, balances and ledger |
+| MANAGER | everything an employee can, plus the employee list, own inbox, see direct reports' requests/balances, approve/reject (only for people who report to them) |
+| ADMIN | everything: departments, employees, managers, accounts, leave types, policies, adjustments, renewals, all requests |
 
 ## How leave works
 ```
@@ -65,7 +79,7 @@ reject-cancellation                    -> back to APPROVED
 * Balance changes use a database row lock, so two simultaneous approvals cannot overspend.
 
 ## Open design questions (my assumptions – please confirm with your team)
-1. **Employee with no reporting manager** (e.g. a top manager): the design says the request goes to the reporting manager "if they have one", but not what happens otherwise. I assumed an employee with an **ACTIVE ADMIN account** may decide it. Because `approverId` is an employee id, that admin needs an employee record.
+1. **Employee with no reporting manager** (e.g. a top manager): the design says the request goes to the reporting manager "if they have one", but not what happens otherwise. I assumed an employee with an **ACTIVE ADMIN account** may decide it. The approver is taken from the login, so that admin needs an employee record (the auto-created first admin has none and cannot approve or apply for leave).
 2. **`approvedBy` / `approvedAt`** are also filled on rejection (no approval-history table, no separate "rejected by" column).
 3. **`CARRY_FORWARD` transaction**: the carried days just stay in the balance, so this row is a marker (days = carried amount, `balanceAfter` unchanged). The design example "Carry forward +5" can be read two ways; tell me if your team means something else.
 4. **Renewal** is triggered by an admin calling `/renew` (no scheduler). `renewalFrequency` is stored as policy but not acted on automatically.
@@ -75,6 +89,7 @@ reject-cancellation                    -> back to APPROVED
 8. Approved leave can be sent for cancellation even if its dates are in the past – no rule was given.
 9. No endpoint changes an employee's department or edits a leave type (not in the plan).
 
-## Not done yet
-* **Step 10 – Spring Security, login, JWT, role restrictions.** Only BCrypt hashing (`spring-security-crypto`) is included so passwords are never stored in plain text. "Inactive accounts cannot be used" is enforced where possible without login (inactive employees cannot apply, inactive approvers cannot decide).
+## Not done / good next steps
 * Automated tests beyond the default `contextLoads`.
+* No endpoint to change a password or a role.
+* The code was written and type-checked without access to Maven Central, so the first real build/start is the real test. If something fails, send the console error.

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Leave Management - API Tester</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Login screen -->
+  <div id="loginView" class="login-wrap">
+    <form id="loginForm" class="card login-card">
+      <h1>Leave Management</h1>
+      <p class="muted">Log in to test the API.</p>
+      <div class="row"><label for="username">Username</label><input id="username" type="text" autocomplete="username" required></div>
+      <div class="row"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required></div>
+      <div id="loginError" class="errbox" hidden></div>
+      <button type="submit">Log in</button>
+      <p class="muted small">First start: <b>admin</b> / <b>Admin@12345</b> (from application.properties)</p>
+    </form>
+  </div>
+
+  <!-- Main screen (shown after login) -->
+  <div id="appView" hidden>
+    <header>
+      <h1>Leave Management – API Tester</h1>
+      <div class="header-actions">
+        <span id="whoami" class="muted"></span>
+        <button id="seedBtn" hidden title="Creates departments, employees, accounts, leave types and balances">Load demo data</button>
+        <button id="logoutBtn" class="secondary">Log out</button>
+      </div>
+    </header>
+
+    <nav id="tabs"></nav>
+
+    <main>
+      <section id="forms"></section>
+      <aside id="result">
+        <h2>Response</h2>
+        <div id="resultBody" class="empty">Run a request and the response appears here.</div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

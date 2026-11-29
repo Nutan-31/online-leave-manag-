@@ -8,6 +8,7 @@ import com.leavemanagement.exception.ResourceNotFoundException;
 import com.leavemanagement.repository.EmployeeLeaveRepository;
 import com.leavemanagement.repository.EmployeeRepository;
 import com.leavemanagement.repository.LeaveTypeRepository;
+import com.leavemanagement.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +28,7 @@ public class EmployeeLeaveService {
     private final EmployeeRepository employeeRepository;
     private final LeaveTypeRepository leaveTypeRepository;
     private final LeaveTransactionService leaveTransactionService;
+    private final AccessService accessService;
 
     /** Gives an employee a policy + opening balance (a CREDIT transaction) for one paid leave type. */
     @Transactional
@@ -168,20 +170,24 @@ public class EmployeeLeaveService {
         return employeeLeaveRepository.findAll().stream().map(EmployeeLeaveResponse::from).toList();
     }
 
-    public List<EmployeeLeaveResponse> getByEmployee(Long employeeId) {
+    public List<EmployeeLeaveResponse> getByEmployee(Long employeeId, CurrentUser user) {
+        accessService.requireCanView(user, employeeId);
         if (!employeeRepository.existsById(employeeId)) {
             throw new ResourceNotFoundException("Employee not found with id " + employeeId);
         }
         return employeeLeaveRepository.findByEmployeeEmpId(employeeId).stream().map(EmployeeLeaveResponse::from).toList();
     }
 
-    public EmployeeLeaveResponse getById(Long employeeLeaveId) {
-        return EmployeeLeaveResponse.from(findEmployeeLeave(employeeLeaveId));
+    public EmployeeLeaveResponse getById(Long employeeLeaveId, CurrentUser user) {
+        EmployeeLeave el = findEmployeeLeave(employeeLeaveId);
+        accessService.requireCanView(user, el.getEmployee().getEmpId());
+        return EmployeeLeaveResponse.from(el);
     }
 
     /** The ledger (all LeaveTransaction rows) for this employee + leave type, oldest first. */
-    public List<LeaveTransactionResponse> getTransactions(Long employeeLeaveId) {
+    public List<LeaveTransactionResponse> getTransactions(Long employeeLeaveId, CurrentUser user) {
         EmployeeLeave el = findEmployeeLeave(employeeLeaveId);
+        accessService.requireCanView(user, el.getEmployee().getEmpId());
         return leaveTransactionService.getHistory(el.getEmployee().getEmpId(), el.getLeaveType().getLeaveTypeId());
     }
 
